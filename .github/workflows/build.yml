@@ -1,0 +1,53 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Prepare project
+        run: |
+          mkdir www
+          cp km-music.html www/index.html
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          echo '{"appId":"com.kmmusic.app","appName":"KM","webDir":"www","server":{"androidScheme":"https"}}' > capacitor.config.json
+          npx cap add android
+      - name: Enable Android TV
+        run: |
+          pip install pillow
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw, ImageFont
+          im = Image.new("RGB", (320, 180), (11, 11, 16))
+          d = ImageDraw.Draw(im)
+          d.text((112, 52), "KM", fill=(255, 45, 111), font=ImageFont.load_default(size=70))
+          im.save("android/app/src/main/res/drawable/banner.png")
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          s = s.replace("<application", '<uses-feature android:name="android.software.leanback" android:required="false" />\n    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />\n    <application android:banner="@drawable/banner"', 1)
+          s = s.replace('<category android:name="android.intent.category.LAUNCHER" />', '<category android:name="android.intent.category.LAUNCHER" />\n            </intent-filter>\n            <intent-filter>\n                <action android:name="android.intent.action.MAIN" />\n                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />', 1)
+          open(p, "w").write(s)
+          PY
+      - name: Build APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk KM.apk
+          gh release create "v${{ github.run_number }}" KM.apk --title "KM v${{ github.run_number }}" --notes "KM for phone and Android TV"
